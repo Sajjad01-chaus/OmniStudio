@@ -1,0 +1,76 @@
+name: omnistudio
+
+x-runtime: &runtime
+  image: omnistudio:local
+  build: .
+  environment: &runtime-env
+    DATABASE_URL: postgresql+psycopg://studio:studio@postgres:5432/studio
+    REDIS_URL: redis://redis:6379/0
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: studio
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: studio
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  migrate:
+    <<: *runtime
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  web:
+    <<: *runtime
+    environment:
+      <<: *runtime-env
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8000}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+      GROQ_VISION_MODEL: ${GROQ_VISION_MODEL-qwen/qwen3.8-27b}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-studio-demo}
+      MOCK_FAILURES_ENABLED: ${MOCK_FAILURES_ENABLED:-true}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  worker:
+    <<: *runtime
+    command: ["celery", "-A", "app.celery_app:celery", "worker", "--concurrency=2", "--loglevel=INFO"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  beat:
+    <<: *runtime
+    command: ["celery", "-A", "app.celery_app:celery", "beat", "--schedule=/tmp/celerybeat-schedule", "--loglevel=INFO"]
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

@@ -1,0 +1,9 @@
+fastapi==0.116.1
+uvicorn==0.35.0
+SQLAlchemy==2.0.43
+psycopg[binary]==3.2.9
+alembic==1.16.5
+pydantic-settings==2.10.1
+groq==0.31.1
+celery[redis]==5.5.3
+pillow==13.0.0
